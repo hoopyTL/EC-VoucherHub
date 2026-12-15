@@ -1,6 +1,6 @@
 # Database Design
 
-The schema in [backend/prisma/schema.prisma](../backend/prisma/schema.prisma) defines **19 relational models**, **9 enums**, and **15 forward-only migrations** for PostgreSQL 16.
+The schema in [backend/prisma/schema.prisma](../backend/prisma/schema.prisma) defines **19 relational models**, **9 enums**, and **15 forward-only migrations** for PostgreSQL 16. An interactive ERD is available on [dbdiagram.io](https://dbdiagram.io/d/EC-6a2f5a635c789b8acb804888).
 
 ## Domain Tables (19 Models)
 

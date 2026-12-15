@@ -128,15 +128,18 @@ Errors are normalized by [error-handler.ts](backend/src/middlewares/error-handle
 - **Local disk media uploads:** Voucher images are stored under `backend/uploads/` and served statically; ephemeral or multi-replica production deployments should switch to S3-compatible object storage.
 - **E2E & offline crawler scope:** Live HTTP E2E coverage runs in `e2e/task004-api.spec.ts` alongside the live-PostgreSQL backend Vitest integration suite, while several browser Playwright specs in `e2e/` predate the storefront redesign and are excluded from CI until their selectors are updated. `crawl/` is a standalone offline Python ETL utility for generating sample CSV datasets, not a runtime backend service.
 
-## Deployment & Containerization
+## Deployment & Live Demo
 
-| Target | Config / Manifest | Notes |
+| Service | Endpoint | Notes |
 | --- | --- | --- |
-| **Backend API (Railway / Docker)** | [backend/Dockerfile](backend/Dockerfile), [railway.toml](railway.toml) | `node:22-alpine`, non-root `USER node`, runs `npm run db:deploy` in `preDeployCommand`, healthcheck at `/health/ready` |
-| **Frontend SPA (Vercel)** | [vercel.json](vercel.json), [frontend/vercel.json](frontend/vercel.json) | SPA history fallback to `/index.html`; connect to backend via `VITE_API_BASE_URL` and whitelist origin in `CORS_ORIGIN` |
-| **Frontend SPA (Docker / Nginx)** | [frontend/Dockerfile](frontend/Dockerfile), [frontend/nginx.conf](frontend/nginx.conf) | Multi-stage `node:22-alpine` -> `nginxinc/nginx-unprivileged:1.27-alpine` on port `8080` with `/api` and `/uploads` reverse-proxy rules |
+| **Frontend Storefront (Vercel)** | [https://ec-voucherhub.vercel.app](https://ec-voucherhub.vercel.app) | Connected via `VITE_API_BASE_URL`; origin whitelisted in `CORS_ORIGIN` |
+| **API Health (Liveness)** | [https://ec-voucherhub-api.onrender.com/health](https://ec-voucherhub-api.onrender.com/health) | Render backend service (`GET /health/ready` checks PostgreSQL `SELECT 1`) |
+| **API Base URL (Render)** | `https://ec-voucherhub-api.onrender.com/api` | REST prefix for API clients (copy-paste for Postman / `VITE_API_BASE_URL`) |
+| **Database ERD (dbdiagram.io)** | [https://dbdiagram.io/d/EC-6a2f5a635c789b8acb804888](https://dbdiagram.io/d/EC-6a2f5a635c789b8acb804888) | Interactive relational schema diagram |
 
-Every push and pull request targeting `main` is verified by [.github/workflows/ci.yml](.github/workflows/ci.yml) (Node 22, Prettier check, zero-warning ESLint, workspace/test/E2E TypeScript checks, monorepo build, Prisma migrations against PostgreSQL 16, backend unit/integration suite, frontend Vitest suite, and both backend & frontend `docker build` checks).
+> **Hosted environment note:** The live deployment runs on **Vercel** (frontend), **Render** (Express API, Singapore region), and **Supabase** (managed PostgreSQL). Because Supabase Free Tier pauses after extended inactivity and Render Free Tier sleeps when idle, if live data requests return unavailable, you can launch the zero-backend UI preview (`npm run dev:design --workspace=frontend`) or run the full stack locally via Docker Compose.
+
+Production packaging is supported via [backend/Dockerfile](backend/Dockerfile) (`node:22-alpine`, non-root `USER node`), [frontend/Dockerfile](frontend/Dockerfile) (multi-stage `node:22-alpine` -> `nginxinc/nginx-unprivileged:1.27-alpine` on port `8080` with `/api` and `/uploads` proxy rules in [frontend/nginx.conf](frontend/nginx.conf)), [vercel.json](vercel.json) SPA rewrites, and [railway.toml](railway.toml) (`preDeployCommand = "npm run db:deploy"`, healthcheck `/health/ready`). Every push and pull request targeting `main` is verified by [.github/workflows/ci.yml](.github/workflows/ci.yml) (Node 22, Prettier check, zero-warning ESLint, workspace/test/E2E TypeScript checks, monorepo build, Prisma migrations against PostgreSQL 16, backend unit/integration suite, frontend Vitest suite, and both backend & frontend `docker build` checks).
 
 ## Quick Start
 
