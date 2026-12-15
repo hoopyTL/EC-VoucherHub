@@ -1,36 +1,24 @@
 ---
-name: Bug report
-about: Report a defect in existing behavior
-title: "[Bug] "
-labels: bug
-assignees: ""
+name: Bug Report
+about: Report a reproducible defect in the backend API, frontend SPA, or shared contracts
+title: 'fix(<scope>): '
+labels: ['bug']
 ---
 
-## Description
-
-<!-- What is broken? 2-5 sentences. -->
+## Summary
+A concise description of the bug and which workspace (`shared`, `backend`, `frontend`) is affected.
 
 ## Steps to Reproduce
-
 1.
 2.
 3.
 
 ## Expected Behavior
-
-<!-- What should happen. -->
+What should happen.
 
 ## Actual Behavior
-
-<!-- What actually happens. Include error messages/logs. -->
+What happened instead (include HTTP status, error code, or stack trace if applicable).
 
 ## Environment
-
-- Branch / commit:
-- OS / browser / runtime:
-
-## References
-
-- Related task: `TASK-XXX` (in `memory/plan.md`, if applicable)
-- Related flow: `FLOW-XXX` (in `docs/02-srs/`, if applicable)
-- Related issue / PR:
+- OS / Browser:
+- Node.js version:

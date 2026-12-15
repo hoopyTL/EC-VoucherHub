@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client'
+import { OrderStatus, Prisma } from '@prisma/client'
 import prisma from '../../configs/prisma'
 import { NotFoundError, ValidationError, ForbiddenError, ConflictError } from '../../middlewares/error-handler'
 import type {
@@ -99,18 +99,14 @@ const orderInclude = {
 // ─── Service ────────────────────────────────────────────────────────
 
 /**
- * Tạo đơn hàng từ giỏ.
+ * Create an order from the customer's cart.
  *
- * Logic:
- * 1. Lấy giỏ + items + join voucher
- * 2. Validate giỏ không rỗng
- * 3. Validate mỗi voucher ON_SALE + tồn kho đủ
- * 4. Trong Prisma transaction:
- *    - Tạo Order (PENDING_PAYMENT)
- *    - Tạo OrderItems (snapshot unitPrice = salePrice)
- *    - Xóa các CartItems đã đưa vào đơn
- *
- * Chưa trừ tồn kho — chỉ trừ khi thanh toán thành công (TASK-010).
+ * Soft-reserves inventory inside a single transaction for 15 minutes (`expiresAt`):
+ * 1. Validate non-empty cart, ON_SALE status, anti-hoarding cap, and stock availability
+ * 2. Inside prisma.$transaction:
+ *    - Atomically claim & remove selected cart items (prevents duplicate concurrent orders)
+ *    - Decrement remainingQuantity in ascending voucherProductId order with ON_SALE + stock >= qty guard
+ *    - Create Order (PENDING_PAYMENT) and OrderItems (unitPrice snapshot = salePrice)
  */
 export const createOrder = async (customerId: string, dto: CreateOrderDto): Promise<OrderResponse> => {
   // 0. Thu thập các đơn cũ đang bị "Giam" (PENDING) để tính tổng số lượng đang chiếm dụng
@@ -206,15 +202,27 @@ export const createOrder = async (customerId: string, dto: CreateOrderDto): Prom
     totalAmount = totalAmount.add(item.voucherProduct.salePrice.mul(item.quantity))
   }
 
-  // 5. Transaction: tạo order + items + xóa cart items đã đặt
-  const cartItemIds = selectedCartItems.map((ci) => ci.id)
+  // 5. Transaction: claim cart items -> soft-reserve stock in ascending ID order -> create order
+  const sortedCartItems = [...selectedCartItems].sort((a, b) => a.voucherProductId.localeCompare(b.voucherProductId))
+  const cartItemIds = sortedCartItems.map((ci) => ci.id)
 
   const order = await prisma.$transaction(async (tx) => {
-    // 5a. Khóa và trừ tồn kho (Soft Reserve)
-    for (const item of selectedCartItems) {
+    // 5a. Atomically claim and remove selected cart items first to prevent concurrent double-checkout
+    const deletedCartItems = await tx.cartItem.deleteMany({
+      where: {
+        id: { in: cartItemIds }
+      }
+    })
+    if (deletedCartItems && deletedCartItems.count !== cartItemIds.length) {
+      throw new ConflictError('Giỏ hàng đã thay đổi trong quá trình đặt đơn, vui lòng thử lại')
+    }
+
+    // 5b. Conditional soft-reserve stock decrement in deterministic order (prevents deadlocks & oversell)
+    for (const item of sortedCartItems) {
       const updateResult = await tx.voucherProduct.updateMany({
         where: {
           id: item.voucherProductId,
+          status: 'ON_SALE',
           remainingQuantity: { gte: item.quantity }
         },
         data: {
@@ -231,31 +239,24 @@ export const createOrder = async (customerId: string, dto: CreateOrderDto): Prom
       }
     }
 
-    // 5b. Tạo Order
+    // 5c. Create Order + OrderItems with frozen price snapshots
     const newOrder = await tx.order.create({
       data: {
         customerId,
         totalAmount,
-        paymentMethod: dto.paymentMethod || 'VNPAY', // Cấp mặc định để không bị Crash DB
+        paymentMethod: dto.paymentMethod || 'VNPAY',
         status: 'PENDING_PAYMENT',
-        expiresAt: new Date(Date.now() + 15 * 60 * 1000), // Khóa 15 phút — chống ôm hàng
+        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
         giftRecipient: dto.giftRecipient ? (dto.giftRecipient as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
         orderItems: {
-          create: selectedCartItems.map((ci) => ({
+          create: sortedCartItems.map((ci) => ({
             voucherProductId: ci.voucherProductId,
             quantity: ci.quantity,
-            unitPrice: ci.voucherProduct.salePrice // snapshot giá
+            unitPrice: ci.voucherProduct.salePrice
           }))
         }
       },
       include: orderInclude
-    })
-
-    // 5b. Xóa chỉ các cart items đã đưa vào đơn
-    await tx.cartItem.deleteMany({
-      where: {
-        id: { in: cartItemIds }
-      }
     })
 
     return newOrder
@@ -277,7 +278,7 @@ export const getMyOrders = async (
 
   const where: Prisma.OrderWhereInput = {
     customerId,
-    ...(statuses && statuses.length ? { status: { in: statuses as any } } : {})
+    ...(statuses && statuses.length ? { status: { in: statuses as OrderStatus[] } } : {})
   }
 
   const orders = await prisma.order.findMany({
@@ -406,8 +407,24 @@ export const processPayment = async (
     }
   }
 
-  // 4. Nếu thanh toán thành công -> Chạy transaction
+  // 4. Atomic payment settlement + CSPRNG voucher issuance inside a single transaction
   const issuedCodes = await prisma.$transaction(async (tx) => {
+    const paidAt = new Date()
+
+    // 4a. Atomically claim PENDING_PAYMENT -> PAID first so concurrent webhooks/redirects cannot double-issue codes
+    const claimed = await tx.order.updateMany({
+      where: { id: order.id, status: 'PENDING_PAYMENT' },
+      data: {
+        status: 'PAID',
+        paidAt,
+        paymentMethod: paymentContext?.gateway ?? order.paymentMethod
+      }
+    })
+    if (claimed.count === 0) {
+      throw new ConflictError('đơn hàng không ở trạng thái chờ thanh toán')
+    }
+
+    const generatedInBatch = new Set<string>()
     const codesData: Array<{
       code: string
       orderId: string
@@ -422,24 +439,23 @@ export const processPayment = async (
     for (const item of order.orderItems) {
       const vp = item.voucherProduct
 
-      // 4b. Chuẩn bị thông tin mã voucher sẽ phát hành
       for (let i = 0; i < item.quantity; i++) {
-        // Sinh mã ngẫu nhiên duy nhất
         let code = generateVoucherCode()
-
-        // Đảm bảo không trùng lặp (nếu trùng thì sinh lại, tối đa 5 lần)
         let isUnique = false
         let attempts = 0
         while (!isUnique && attempts < 5) {
-          const existingCode = await tx.issuedVoucherCode.findUnique({
-            where: { code }
-          })
-          if (!existingCode) {
-            isUnique = true
-          } else {
-            code = generateVoucherCode()
-            attempts++
+          if (!generatedInBatch.has(code)) {
+            const existingCode = await tx.issuedVoucherCode.findUnique({
+              where: { code }
+            })
+            if (!existingCode) {
+              isUnique = true
+              generatedInBatch.add(code)
+              continue
+            }
           }
+          code = generateVoucherCode()
+          attempts++
         }
 
         codesData.push({
@@ -455,18 +471,7 @@ export const processPayment = async (
       }
     }
 
-    // 4c. Cập nhật trạng thái đơn hàng -> PAID
-    const paidAt = new Date()
-    await tx.order.update({
-      where: { id: order.id },
-      data: {
-        status: 'PAID',
-        paidAt,
-        paymentMethod: paymentContext?.gateway ?? order.paymentMethod
-      }
-    })
-
-    // 4d. Tạo các mã voucher trong DB bằng Bulk Insert (createManyAndReturn)
+    // 4b. Bulk insert issued codes
     const createdCodes = await tx.issuedVoucherCode.createManyAndReturn({
       data: codesData,
       select: {
@@ -477,7 +482,7 @@ export const processPayment = async (
       }
     })
 
-    // 4e. Ghi log thanh toán thành công
+    // 4c. Record payment transaction as SUCCESS
     const pt = paymentContext?.paymentId
       ? { id: paymentContext.paymentId }
       : await paymentService.create(
@@ -530,19 +535,30 @@ export const cancelOrder = async (customerId: string, orderId: string): Promise<
   if (order.customerId !== customerId) throw new ForbiddenError('Đơn hàng không thuộc về bạn')
   if (order.status !== 'PENDING_PAYMENT') throw new ConflictError('Chỉ có thể hủy đơn hàng đang chờ thanh toán')
 
+  const sortedItems = [...order.orderItems].sort((a, b) => a.voucherProductId.localeCompare(b.voucherProductId))
+
   await prisma.$transaction(async (tx) => {
-    // 1. Hoàn tồn kho
-    for (const item of order.orderItems) {
+    // 1. Atomically claim PENDING_PAYMENT -> CANCELLED first to prevent double-restock or overwriting PAID
+    const claimed = await tx.order.updateMany({
+      where: { id: order.id, status: 'PENDING_PAYMENT' },
+      data: { status: 'CANCELLED' }
+    })
+    if (claimed.count === 0) {
+      throw new ConflictError('Chỉ có thể hủy đơn hàng đang chờ thanh toán')
+    }
+
+    // 2. Restore soft-reserved stock in deterministic ascending voucherProductId order
+    for (const item of sortedItems) {
       await tx.voucherProduct.update({
         where: { id: item.voucherProductId },
         data: { remainingQuantity: { increment: item.quantity } }
       })
     }
 
-    // 2. Cập nhật trạng thái
-    await tx.order.update({
-      where: { id: order.id },
-      data: { status: 'CANCELLED' }
+    // 3. Mark any pending payment attempts as failed
+    await tx.paymentTransaction.updateMany({
+      where: { orderId: order.id, status: 'PENDING' },
+      data: { status: 'FAILED', failureReason: 'CUSTOMER_CANCELLED' }
     })
   })
 

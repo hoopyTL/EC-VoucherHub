@@ -123,4 +123,18 @@ describe('env config validation', () => {
 
     expect(Object.isFrozen(env)).toBe(true)
   })
+
+  it('parses TRUST_PROXY default and comma-separated CORS origins', async () => {
+    process.env = {
+      ...VALID_ENV,
+      CORS_ORIGIN: 'https://voucherhub.vercel.app, http://localhost:5173 ',
+      TRUST_PROXY: '2'
+    }
+    const { env, parseCorsOrigins } = await import('~/configs/env')
+
+    expect(env.TRUST_PROXY).toBe(2)
+    expect(parseCorsOrigins(env.CORS_ORIGIN)).toEqual(['https://voucherhub.vercel.app', 'http://localhost:5173'])
+    expect(parseCorsOrigins('*')).toBe(true)
+    expect(parseCorsOrigins('')).toBe(true)
+  })
 })

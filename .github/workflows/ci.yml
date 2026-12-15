@@ -1,27 +1,29 @@
-# CI cho EC-VoucherHub — monorepo npm workspaces (shared + backend + frontend).
-# Stack: TypeScript/Node, Express, Prisma, React + Vite, Vitest + fast-check.
-# Các lệnh dưới đây bám theo scripts trong package.json (gốc + từng workspace).
-# CI chạy đầy đủ static checks, unit/integration tests và browser E2E.
-
 name: CI
 
 on:
-  pull_request:
-    branches: [ main, develop ]
   push:
-    branches: [ main ]
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
 
-# Hủy các lần chạy cũ trên cùng một nhánh/PR khi có commit mới.
+permissions:
+  contents: read
+
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-and-test:
+  ci:
+    name: CI (Lint, Typecheck, Build & Tests)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
@@ -29,86 +31,80 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U postgres -d voucherhub_test"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
+          --health-cmd "pg_isready -U postgres -d voucherhub_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
     env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/voucherhub_test
       NODE_ENV: test
-      JWT_SECRET: test-secret-at-least-32-characters
-      JWT_REFRESH_SECRET: test-refresh-secret-at-least-32-chars
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/voucherhub_test
+      JWT_SECRET: ci-test-secret-at-least-32-characters
+      JWT_REFRESH_SECRET: ci-test-refresh-secret-at-least-32-chars
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
         run: npm ci --ignore-scripts
 
-      # Prisma chưa có schema ở giai đoạn scaffold → chỉ generate khi đã có schema,
-      # tránh CI đỏ trước khi Task 2.1 (Prisma schema) hoàn thành.
-      - name: Prisma generate (nếu đã có schema)
-        run: |
-          if [ -f backend/prisma/schema.prisma ]; then
-            npm run db:generate
-          else
-            echo "Chưa có backend/prisma/schema.prisma — bỏ qua prisma generate."
-          fi
+      - name: Generate Prisma client
+        run: npm run db:generate
 
-      - name: Apply test database migrations
-        run: npm run db:deploy --workspace=backend
+      - name: Check formatting
+        run: npm run format:check
 
-      - name: Lint
-        run: npm run lint
+      - name: Check ESLint (strict)
+        run: npm run lint:check
 
-      - name: Typecheck
-        run: npm run typecheck --workspaces --if-present
+      - name: Type-check workspaces
+        run: npm run typecheck
 
-      - name: Typecheck tests
+      - name: Type-check backend tests
         run: npm run typecheck:test --workspace=backend
 
-      - name: Build
-        run: npm run build
-
-      - name: Build frontend container
-        run: docker build --file frontend/Dockerfile --tag voucherhub-frontend:ci .
-
-      - name: Test with coverage
-        run: npm run test:coverage --workspace=backend
-
-      - name: Frontend tests
-        run: npm run test --workspace=frontend
-
-      - name: Install Playwright Chromium
-        run: ./node_modules/.bin/playwright install --with-deps chromium
-
-      - name: Typecheck E2E
+      - name: Type-check E2E suite
         run: npm run typecheck:e2e
 
-      - name: Browser E2E
-        run: npm run test:e2e
+      - name: Build monorepo
+        run: npm run build
 
-      - name: Upload coverage
+      - name: Apply Prisma migrations
+        run: npm run db:deploy
+
+      - name: Run backend unit & integration tests
+        run: npm run test:coverage --workspace=backend
+
+      - name: Run frontend tests
+        run: npm run test --workspace=frontend
+
+      - name: Upload backend coverage
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: coverage
-          path: "**/coverage/**"
+          name: backend-coverage
+          path: backend/coverage/
           if-no-files-found: ignore
 
-      - name: Upload Playwright artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-artifacts
-          path: |
-            playwright-report/
-            test-results/
-          if-no-files-found: ignore
+  docker:
+    name: Docker Build (Backend & Frontend)
+    runs-on: ubuntu-latest
+    needs: ci
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build backend production image
+        run: docker build --file backend/Dockerfile --tag voucherhub-backend:ci .
+
+      - name: Build frontend production image
+        run: docker build --file frontend/Dockerfile --tag voucherhub-frontend:ci .

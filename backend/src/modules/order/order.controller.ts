@@ -8,7 +8,9 @@ import stripe from '../../utils/stripe'
 import { AppError as ApiError } from '../../utils/app-error'
 import { capturePayPalOrder, createPayPalOrder } from '../../utils/paypal'
 import { createOnePayUrl, verifyOnePayReturn, restoreOrderIdFromTxnRef } from '../../utils/onepay'
+import { createVNPayUrl, verifyVNPayReturn } from '../../utils/vnpay'
 import { paymentService } from '../payment/payment.service'
+import { ConflictError } from '../../middlewares/error-handler'
 
 /**
  * POST /api/orders — Tạo đơn từ giỏ hàng
@@ -98,21 +100,25 @@ export const confirmStripePayment = asyncHandler(async (req: Request, res: Respo
     throw ApiError.badRequest('Số tiền Stripe không khớp với đơn hàng.')
   }
 
-  await orderService.processPayment(
-    order.customerId,
-    orderId,
-    { outcome: 'SUCCESS' },
-    {
-      gateway: 'STRIPE',
-      gatewayTransId: session.id,
-      rawResponse: {
-        id: session.id,
-        paymentStatus: session.payment_status,
-        amountTotal: session.amount_total,
-        currency: session.currency
+  try {
+    await orderService.processPayment(
+      order.customerId,
+      orderId,
+      { outcome: 'SUCCESS' },
+      {
+        gateway: 'STRIPE',
+        gatewayTransId: session.id,
+        rawResponse: {
+          id: session.id,
+          paymentStatus: session.payment_status,
+          amountTotal: session.amount_total,
+          currency: session.currency
+        }
       }
-    }
-  )
+    )
+  } catch (err) {
+    if (!(err instanceof ConflictError)) throw err
+  }
   const confirmed = await orderService.getOrderDetail(order.customerId, orderId)
   if (confirmed.status !== OrderStatus.PAID) throw ApiError.conflict('Stripe chưa xác nhận thanh toán hoàn tất.')
   successResponse(res, confirmed)
@@ -153,6 +159,9 @@ export const capturePayPalPayment = asyncHandler(async (req: Request, res: Respo
   if (!paypalOrderId) throw ApiError.badRequest('Thiếu mã PayPal Order.')
 
   const order = await orderService.getOrderDetail(req.user!.sub, orderId)
+  if (order.status === OrderStatus.PAID) {
+    return successResponse(res, order)
+  }
   const transaction = await prisma.paymentTransaction.findFirst({
     where: { orderId, gateway: 'PAYPAL', gatewayTransId: paypalOrderId, status: 'PENDING' },
     orderBy: { createdAt: 'desc' }
@@ -189,7 +198,6 @@ export const capturePayPalPayment = asyncHandler(async (req: Request, res: Respo
     throw ApiError.badRequest(message)
   }
 })
-import { createVNPayUrl, verifyVNPayReturn } from '../../utils/vnpay'
 
 /**
  * GET /api/orders/:id/onepay — Khởi tạo URL Thanh toán OnePay Sandbox (Napas ATM / Domestic)
@@ -256,26 +264,42 @@ export const onepayIpn = asyncHandler(async (req: Request, res: Response) => {
       return res.send('responsecode=1&desc=invalid-amount')
     }
 
+    const pendingTransaction =
+      typeof prisma.paymentTransaction?.findFirst === 'function'
+        ? await prisma.paymentTransaction.findFirst({
+            where: { orderId: order.id, gateway: 'ONEPAY', status: 'PENDING' },
+            orderBy: { createdAt: 'desc' },
+            select: { id: true }
+          })
+        : null
+
+    const paymentContext = {
+      ...(pendingTransaction ? { paymentId: pendingTransaction.id } : {}),
+      gateway: 'ONEPAY',
+      gatewayTransId: String(query.vpc_TransactionNo || rawTxnRef),
+      rawResponse: query
+    }
+
     if (txnResponseCode === '0') {
-      await orderService.processPayment(
-        order.customerId,
-        order.id,
-        { outcome: 'SUCCESS' },
-        { gateway: 'ONEPAY', gatewayTransId: String(query.vpc_TransactionNo || rawTxnRef), rawResponse: query }
-      )
+      try {
+        await orderService.processPayment(order.customerId, order.id, { outcome: 'SUCCESS' }, paymentContext)
+      } catch (err) {
+        if (err instanceof ConflictError) {
+          const latest = await prisma.order.findUnique({ where: { id: order.id }, select: { status: true } })
+          if (latest?.status === OrderStatus.PAID) {
+            return res.send('responsecode=0&desc=confirm-success')
+          }
+        }
+        throw err
+      }
     } else {
-      await orderService.processPayment(
-        order.customerId,
-        order.id,
-        { outcome: 'FAILURE' },
-        { gateway: 'ONEPAY', gatewayTransId: String(query.vpc_TransactionNo || rawTxnRef), rawResponse: query }
-      )
+      await orderService.processPayment(order.customerId, order.id, { outcome: 'FAILURE' }, paymentContext)
     }
 
     return res.send('responsecode=0&desc=confirm-success')
   } catch (err) {
-    console.error('[OnePay IPN] LỖI HỆ THỐNG:', err)
-    return res.send('responsecode=0&desc=confirm-success')
+    console.error('[OnePay IPN] System error while reconciling callback:', err)
+    return res.status(500).send('responsecode=1&desc=confirm-fail')
   }
 })
 
@@ -354,16 +378,26 @@ export const vnpayIpn = asyncHandler(async (req: Request, res: Response) => {
 
     // A payment is successful only when both VNPay result fields confirm it.
     if (responseCode === '00' && transactionStatus === '00') {
-      await orderService.processPayment(
-        order.customerId,
-        orderId,
-        { outcome: 'SUCCESS' },
-        {
-          gateway: 'VNPAY',
-          gatewayTransId: String(vnp_Params['vnp_TransactionNo'] || rawTxnRef),
-          rawResponse: vnp_Params as Record<string, unknown>
+      try {
+        await orderService.processPayment(
+          order.customerId,
+          orderId,
+          { outcome: 'SUCCESS' },
+          {
+            gateway: 'VNPAY',
+            gatewayTransId: String(vnp_Params['vnp_TransactionNo'] || rawTxnRef),
+            rawResponse: vnp_Params as Record<string, unknown>
+          }
+        )
+      } catch (err) {
+        if (err instanceof ConflictError) {
+          const latest = await prisma.order.findUnique({ where: { id: orderId }, select: { status: true } })
+          if (latest?.status === OrderStatus.PAID) {
+            return res.status(200).json({ RspCode: '00', Message: 'Confirm Success' })
+          }
         }
-      )
+        throw err
+      }
     } else {
       await orderService.processPayment(
         order.customerId,
@@ -416,7 +450,25 @@ export const stripeWebhookHandler = asyncHandler(async (req: Request, res: Respo
         checkoutSession.currency?.toLowerCase() === 'vnd' &&
         checkoutSession.amount_total === Math.round(Number(order?.totalAmount ?? -1))
       if (order?.status === OrderStatus.PENDING_PAYMENT && checkoutSession.payment_status === 'paid' && amountMatches) {
-        await orderService.processPayment(order.customerId, orderId, { outcome: 'SUCCESS' })
+        try {
+          await orderService.processPayment(
+            order.customerId,
+            orderId,
+            { outcome: 'SUCCESS' },
+            {
+              gateway: 'STRIPE',
+              gatewayTransId: checkoutSession.id,
+              rawResponse: {
+                id: checkoutSession.id,
+                paymentStatus: checkoutSession.payment_status,
+                amountTotal: checkoutSession.amount_total,
+                currency: checkoutSession.currency
+              }
+            }
+          )
+        } catch (err) {
+          if (!(err instanceof ConflictError)) throw err
+        }
       }
     }
   }

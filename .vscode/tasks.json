@@ -2,9 +2,9 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "VoucherHub: Chạy Backend (localhost:4000)",
+      "label": "VoucherHub: Backend Dev Server (localhost:4000)",
       "type": "shell",
-      "command": "npm.cmd",
+      "command": "npm",
       "args": ["run", "dev", "--workspace=backend"],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -22,9 +22,9 @@
       }
     },
     {
-      "label": "VoucherHub: Chạy Frontend (localhost:5173)",
+      "label": "VoucherHub: Frontend Dev Server (localhost:5173)",
       "type": "shell",
-      "command": "npm.cmd",
+      "command": "npm",
       "args": ["run", "dev", "--workspace=frontend"],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -42,9 +42,9 @@
       }
     },
     {
-      "label": "VoucherHub: Mở Database Prisma Studio (localhost:5555)",
+      "label": "VoucherHub: Prisma Studio (localhost:5555)",
       "type": "shell",
-      "command": "npm.cmd",
+      "command": "npm",
       "args": ["run", "db:studio", "--workspace=backend", "--", "--port", "5555"],
       "options": {
         "cwd": "${workspaceFolder}"

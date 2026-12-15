@@ -74,5 +74,7 @@ export function verifyOnePayReturn(queryParams: Record<string, string | string[]
   const secretBuffer = Buffer.from(ONEPAY_HASH_SECRET, 'hex')
   const expectedHash = crypto.createHmac('sha256', secretBuffer).update(rawData).digest('hex').toUpperCase()
 
-  return secureHash.toUpperCase() === expectedHash
+  const expectedBuf = Buffer.from(expectedHash, 'utf-8')
+  const receivedBuf = Buffer.from(secureHash.toUpperCase(), 'utf-8')
+  return expectedBuf.length === receivedBuf.length && crypto.timingSafeEqual(expectedBuf, receivedBuf)
 }

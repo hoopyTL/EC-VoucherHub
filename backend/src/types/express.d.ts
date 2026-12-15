@@ -8,7 +8,7 @@ declare global {
         params: unknown
         query: unknown
       }
-      user?: JwtPayload
+      user?: JwtPayload & { email?: string }
     }
   }
 }

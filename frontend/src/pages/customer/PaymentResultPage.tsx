@@ -101,8 +101,11 @@ export function PaymentResultPage() {
         }
         for (let attempt = 0; attempt < attemptsLimit && !stoppedRef.current; attempt += 1) {
           try {
-            const { data } = await api.post(`/orders/${stripeOrderId}/stripe/confirm`, { sessionId: stripeSessionId })
-            const order = (data as any).data || data
+            const { data } = await api.post<{ data?: OrderResponse } | OrderResponse>(
+              `/orders/${stripeOrderId}/stripe/confirm`,
+              { sessionId: stripeSessionId }
+            )
+            const order = 'data' in data && data.data ? data.data : (data as OrderResponse)
             setOrderData(order)
             if (order.status === 'PAID') {
               navigate(`/orders/${stripeOrderId}`, { replace: true })

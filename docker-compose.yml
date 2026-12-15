@@ -1,6 +1,5 @@
-# Dev-only Postgres cho EC-VoucherHub.
-# Chạy `docker compose up -d` → DB riêng, cùng version, zero migration drift.
-# DATABASE_URL trong backend/.env.example: postgres:postgres @ localhost:5432 / voucherhub.
+# Local development PostgreSQL 16 service for EC-VoucherHub.
+# Start with `docker compose up -d` (matches backend/.env.example).
 
 services:
   db:

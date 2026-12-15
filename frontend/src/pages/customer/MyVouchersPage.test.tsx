@@ -4,9 +4,16 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MyVoucher } from '../../types/customer'
 import { api } from '../../services/api'
+import { AuthProvider } from '../../store/AuthContext'
 import { MyVouchersPage } from './MyVouchersPage'
 
-vi.mock('../../services/api', () => ({ api: { get: vi.fn() } }))
+vi.mock('../../services/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/api')>()
+  return {
+    ...actual,
+    api: { ...actual.api, get: vi.fn() }
+  }
+})
 
 const baseVoucher: MyVoucher = {
   id: 'code-1',
@@ -44,9 +51,11 @@ function renderPage() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
-        <MyVouchersPage />
-      </MemoryRouter>
+      <AuthProvider>
+        <MemoryRouter>
+          <MyVouchersPage />
+        </MemoryRouter>
+      </AuthProvider>
     </QueryClientProvider>
   )
 }

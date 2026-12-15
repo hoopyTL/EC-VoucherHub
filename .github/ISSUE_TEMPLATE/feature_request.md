@@ -1,34 +1,16 @@
 ---
-name: Feature request
-about: Propose new functionality
-title: "[Feature] "
-labels: feature
-assignees: ""
+name: Feature Request
+about: Propose a new capability or engineering improvement
+title: 'feat(<scope>): '
+labels: ['enhancement']
 ---
 
-## Problem / Motivation
-
-<!-- What need does this address? Who benefits? -->
+## Problem Statement
+What user or engineering problem does this solve?
 
 ## Proposed Solution
-
-<!-- Describe the feature. Once planned, it becomes a TASK-XXX in memory/plan.md. -->
-
-## Scope
-
-- [ ] Frontend
-- [ ] Backend
-- [ ] Database
-- [ ] Documentation (keep the relevant `docs/` deliverable in sync)
-- [ ] Tests
-
-## References
-
-- Task: `TASK-XXX` (in `memory/plan.md`, once planned)
-- Flow: `FLOW-XXX` (in `docs/02-srs/`, if applicable)
-- Related issue / PR:
+Describe the expected API contract, schema change, or UI behavior.
 
 ## Acceptance Criteria
-
 - [ ]
 - [ ]
