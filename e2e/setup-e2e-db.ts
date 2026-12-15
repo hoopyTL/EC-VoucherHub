@@ -6,8 +6,14 @@ import { E2E_PASSWORD, e2eUsers } from './fixtures/task004'
 const prisma = new PrismaClient()
 
 async function resetDatabase(): Promise<void> {
+  await prisma.review.deleteMany()
+  await prisma.auditLog.deleteMany()
+  await prisma.contentItem.deleteMany()
   await prisma.usageLog.deleteMany()
+  await prisma.partnerStaffBranch.deleteMany()
+  await prisma.partnerStaff.deleteMany()
   await prisma.issuedVoucherCode.deleteMany()
+  await prisma.paymentTransaction.deleteMany()
   await prisma.orderItem.deleteMany()
   await prisma.order.deleteMany()
   await prisma.cartItem.deleteMany()
@@ -26,7 +32,7 @@ export async function setupE2eDatabase(): Promise<void> {
   const category = await prisma.category.create({ data: { name: 'E2E Ẩm thực' } })
 
   const roles = new Map<string, number>()
-  for (const name of ['ADMIN', 'PARTNER', 'CUSTOMER']) {
+  for (const name of ['ADMIN', 'PARTNER', 'STAFF', 'CUSTOMER']) {
     const role = await prisma.role.upsert({ where: { name }, update: {}, create: { name } })
     roles.set(name, role.id)
   }

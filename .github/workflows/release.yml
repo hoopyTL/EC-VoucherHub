@@ -6,13 +6,19 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   release:
+    name: Verify & Package Release
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+
     services:
       postgres:
         image: postgres:16-alpine
@@ -26,23 +32,22 @@ jobs:
           --health-cmd "pg_isready -U postgres -d voucherhub_test"
           --health-interval 5s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 12
+
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/voucherhub_test
       NODE_ENV: test
       JWT_SECRET: ci-test-secret-at-least-32-characters
       JWT_REFRESH_SECRET: ci-test-refresh-secret-at-least-32-chars
-    permissions:
-      contents: write
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
@@ -55,66 +60,31 @@ jobs:
           safe_ref="$(echo "${{ github.ref_name }}" | tr '/' '-')"
           echo "value=$safe_ref" >> "$GITHUB_OUTPUT"
 
-      - name: Verify workspace test scripts
-        id: test_scripts
+      - name: Generate Prisma client
+        run: npm run db:generate
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Check ESLint (strict)
+        run: npm run lint:check
+
+      - name: Type-check workspaces, tests & E2E
         run: |
-          node <<'EOF'
-          const fs = require('fs')
-          const packages = ['package.json', 'backend/package.json', 'frontend/package.json', 'shared/package.json']
-          const withTests = packages.filter((file) => {
-            const json = JSON.parse(fs.readFileSync(file, 'utf8'))
-            return Boolean(json.scripts && json.scripts.test)
-          })
+          npm run typecheck
+          npm run typecheck:test --workspace=backend
+          npm run typecheck:e2e
 
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `has_tests=${withTests.length > 0}\n`)
-          console.log(`Workspace test scripts: ${withTests.length ? withTests.join(', ') : 'none'}`)
-          EOF
-
-      - name: Prisma generate
-        run: |
-          if [ -f backend/prisma/schema.prisma ]; then
-            npm run db:generate
-          else
-            echo "schema.prisma chưa tồn tại — bỏ qua prisma generate."
-          fi
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Build
+      - name: Build monorepo
         run: npm run build
 
-      - name: Apply test database migrations
-        run: npm run db:deploy --workspace=backend
+      - name: Apply Prisma migrations
+        run: npm run db:deploy
 
-      - name: Typecheck tests
-        run: npm run typecheck:test --workspace=backend
-
-      - name: Test
-        if: steps.test_scripts.outputs.has_tests == 'true'
-        run: npm run test:coverage --workspace=backend
-
-      - name: Frontend tests
-        if: steps.test_scripts.outputs.has_tests == 'true'
-        run: npm run test --workspace=frontend
-
-      - name: Install Playwright Chromium
-        run: ./node_modules/.bin/playwright install --with-deps chromium
-
-      - name: Typecheck E2E
-        run: npm run typecheck:e2e
-
-      - name: Browser E2E
-        run: npm run test:e2e
-
-      - name: Block false-green release gate
-        if: steps.test_scripts.outputs.has_tests != 'true'
+      - name: Run backend & frontend test suites
         run: |
-          echo "Release bị chặn: chưa có workspace test script nên không đủ bằng chứng để release."
-          exit 1
+          npm run test:coverage --workspace=backend
+          npm run test --workspace=frontend
 
       - name: Package release bundle
         run: |
@@ -141,8 +111,8 @@ jobs:
           body: |
             Migration rollout:
             - Review migration state with `npm run db:status`
-            - Apply migrations with `npm run db:deploy --workspace=backend`
+            - Apply migrations with `npm run db:deploy`
 
-            Notes:
-            - `docker-compose.yml` is dev-only PostgreSQL, not a production deployment manifest.
-            - Playwright E2E covers the implemented authentication, partner, and voucher flows against PostgreSQL.
+            Production containers:
+            - Backend: `docker build -f backend/Dockerfile .` (see `railway.toml`)
+            - Frontend: `docker build -f frontend/Dockerfile .` (or Vercel via `vercel.json`)

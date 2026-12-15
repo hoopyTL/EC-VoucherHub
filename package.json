@@ -2,7 +2,7 @@
   "name": "ec-voucherhub",
   "version": "1.0.0",
   "private": true,
-  "description": "Hệ thống thương mại điện tử bán voucher giảm giá trực tuyến",
+  "description": "Full-stack multi-role discount voucher e-commerce marketplace monorepo",
   "workspaces": [
     "shared",
     "backend",
@@ -12,15 +12,18 @@
     "dev": "node scripts/dev.mjs",
     "build": "npm run build --workspace=shared && npm run build --workspace=backend && npm run build --workspace=frontend",
     "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck:e2e": "tsc --noEmit -p e2e/tsconfig.json",
     "lint": "eslint .",
+    "lint:check": "eslint . --max-warnings=0",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "npm run test --workspaces --if-present",
     "test:e2e": "playwright test --config=e2e/playwright.config.ts",
-    "tv4:verify": "node scripts/verify-tv4.mjs",
     "db:migrate": "npm run db:migrate --workspace=backend",
+    "db:deploy": "npm run db:deploy --workspace=backend",
     "db:generate": "npm run db:generate --workspace=backend",
+    "db:status": "npm run db:status --workspace=backend",
     "db:seed": "npm run db:seed --workspace=backend",
     "db:seed:full": "npm run db:seed:full --workspace=backend",
     "prepare": "husky"
@@ -35,7 +38,7 @@
     ]
   },
   "engines": {
-    "node": "22.x",
+    "node": ">=20.0.0",
     "npm": ">=9.0.0"
   },
   "keywords": [
