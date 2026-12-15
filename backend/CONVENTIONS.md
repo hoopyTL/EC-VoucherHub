@@ -1,116 +1,37 @@
 # Backend Conventions
 
-> Áp dụng cho toàn bộ code trong `backend/src/`. Cả team follow — không ngoại lệ.
+Applies to all code under `backend/src/`.
 
 ## Import Paths
 
-| Rule                                             | Example                                                    |
-| ------------------------------------------------ | ---------------------------------------------------------- |
-| **Internal imports dùng alias `~/`**             | `import { env } from '~/configs/env'`                      |
-| **Không dùng relative `../..`** cho cross-folder | ❌ `import { AppError } from '../../utils/app-error'`      |
-| **Relative `./` chỉ cho cùng folder**            | `import { ErrorCode } from './error-codes'` (trong utils/) |
-| **External deps import bình thường**             | `import express from 'express'`                            |
+- Use the `~/` alias for cross-folder imports inside `backend/src/` (e.g., `import { env } from '~/configs/env'`).
+- Use relative `./` imports only within the same directory.
+- Import shared contracts from `@voucher/shared`.
 
-tsconfig path alias: `"~/*": ["src/*"]` (đã config).
+## Response Contract
 
-## Naming
+Every HTTP endpoint (except external gateway IPN/webhook raw-format responses) returns one of two shapes:
 
-| Element               | Convention            | Example                                    |
-| --------------------- | --------------------- | ------------------------------------------ |
-| Files                 | `kebab-case.ts`       | `app-error.ts`, `error-handler.ts`         |
-| Classes               | `PascalCase`          | `AppError`, `ApiResponse`                  |
-| Functions / variables | `camelCase`           | `asyncHandler`, `requestLogger`            |
-| Constants / enums     | `UPPER_SNAKE_CASE`    | `ErrorCode.NOT_FOUND`, `JWT_SECRET`        |
-| Interfaces / types    | `PascalCase`          | `ErrorCodeValue`, `PaginationMeta`         |
-| DB models (Prisma)    | `PascalCase` singular | `VoucherProduct`, `IssuedVoucherCode`      |
-| DB tables (SQL)       | `snake_case` plural   | `voucher_products`, `issued_voucher_codes` |
+```json
+{ "success": true, "data": {} }
+```
 
-## Response Shape
-
-Mọi endpoint trả về **một** trong hai dạng:
-
-```jsonc
-// Success (200, 201)
-{
-  "success": true,
-  "data": { /* payload */ },
-  "meta": { "page": 1, "limit": 20, "total": 100, "totalPages": 5 } // optional, chỉ cho paginated
-}
-
-// Error (4xx, 5xx)
+```json
 {
   "success": false,
   "error": {
-    "code": "VALIDATION_ERROR",   // UPPER_SNAKE_CASE — from ErrorCode enum
-    "message": "Email is required",
-    "details": [...]              // optional — validation field errors, etc.
+    "code": "VALIDATION_ERROR",
+    "message": "Human-readable error message",
+    "details": []
   }
 }
 ```
 
-**Không bao giờ** trả shape khác (không `{ error: "string" }`, không `{ msg: "..." }`).
+Use `ApiResponse.success(res, data)` / `ApiResponse.created(res, data)` and throw `AppError` (or `HttpError`, which extends `AppError`) with codes defined in `src/utils/error-codes.ts`.
 
-Dùng `ApiResponse.success(res, data)` và `ApiResponse.created(res, data)` — không tự build JSON.
+## Database & Concurrency Rules
 
-## Error Codes
-
-Defined trong `src/utils/error-codes.ts`. Dùng `AppError` factory methods:
-
-```ts
-throw AppError.notFound('Voucher') // → 404, RESOURCE_NOT_FOUND
-throw AppError.unauthorized() // → 401, UNAUTHORIZED
-throw AppError.validation('...', details) // → 400, VALIDATION_ERROR
-throw AppError.conflict('...') // → 409, CONFLICT
-```
-
-Thêm code mới → thêm vào `ErrorCode` + `ErrorHttpStatus` map.
-
-## Module Layout
-
-Feature modules nằm trong `src/modules/<domain>/`:
-
-```
-modules/
-├── auth/
-│   ├── auth.controller.ts   # Route handlers (thin — calls service)
-│   ├── auth.service.ts       # Business logic
-│   ├── auth.routes.ts        # Router definition
-│   └── auth.validation.ts    # Zod schemas for request validation
-├── voucher/
-│   ├── voucher.controller.ts
-│   ├── voucher.service.ts
-│   ├── voucher.routes.ts
-│   └── voucher.validation.ts
-└── ...
-```
-
-**Rules:**
-
-- Controller chỉ gọi service, không chứa logic
-- Service chứa business logic, gọi Prisma
-- Validation dùng Zod schema, áp qua middleware
-- Mỗi module tự export router, mount tại `app.ts`
-
-## Middleware Order
-
-Trong `app.ts`, middleware **phải** theo thứ tự:
-
-```
-helmet → express.json → express.urlencoded → requestLogger → routes → notFoundHandler → errorHandler
-```
-
-## Async Handlers
-
-Wrap async route handlers bằng `asyncHandler` — không cần try/catch thủ công:
-
-```ts
-import { asyncHandler } from '~/utils'
-
-router.get(
-  '/',
-  asyncHandler(async (req, res) => {
-    const data = await someService.findAll()
-    ApiResponse.success(res, data)
-  })
-)
-```
+- Access PostgreSQL exclusively through the singleton Prisma client (`~/configs/prisma`).
+- If raw SQL is unavoidable (e.g., `unaccent` search), always use parameterized `Prisma.sql` tagged templates with `$queryRaw` — never string-interpolated `$queryRawUnsafe`.
+- Guard multi-step financial/inventory mutations inside `prisma.$transaction` using atomic conditional `updateMany` state claims and deterministic ascending product-ID lock ordering.
+- Migrations under `backend/prisma/migrations/` are strictly forward-only.
