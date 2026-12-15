@@ -56,3 +56,7 @@ coverage/
 review-screenshots/
 playwright-report/
 test-results/
+
+# Offline crawler output CSVs
+crawl/web*/
+crawl/*.csv
