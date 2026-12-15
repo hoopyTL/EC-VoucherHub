@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ReviewSection } from './ReviewSection'
 import { AuthProvider } from '../../store/AuthContext'
 import { ToastProvider } from '../ui'
 import * as reviewService from '../../services/review.service'
-import { clearAccessToken, setAccessToken, USER_STORAGE_KEY } from '../../services/api'
+import { clearAccessToken } from '../../services/api'
 
 function renderReviewSection(voucherId = 'v-1') {
   const client = new QueryClient({

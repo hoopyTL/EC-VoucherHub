@@ -37,8 +37,8 @@ import { CompletedOrderDetail } from '../../components/customer/CompletedOrderDe
 import { getOrderPayments, type PaymentTransactionResponse } from '../../services/orders'
 
 async function fetchOrder(id: string): Promise<Order> {
-  const { data } = await api.get<any>(`/orders/${id}`)
-  return (data as any).data || data
+  const { data } = await api.get<{ data?: Order } | Order>(`/orders/${id}`)
+  return 'data' in data && data.data ? data.data : (data as Order)
 }
 
 /** True when the failed query was a 404 (missing / not owned). */
@@ -86,8 +86,9 @@ export function OrderDetailPage() {
       setShowCancelDialog(false)
       toast.success('Đã hủy đơn hàng thành công, số lượng voucher đã được hoàn lại kho.')
     },
-    onError: (err: any) => {
-      toast.error(err?.response?.data?.error?.message || 'Không thể hủy đơn hàng. Vui lòng thử lại.')
+    onError: (err: unknown) => {
+      const apiErr = err as { response?: { data?: { error?: { message?: string } } } }
+      toast.error(apiErr?.response?.data?.error?.message || 'Không thể hủy đơn hàng. Vui lòng thử lại.')
     }
   })
 
@@ -298,7 +299,7 @@ export function OrderDetailPage() {
                 <li key={code.code} style={codeRowStyle}>
                   <div style={codeIdentityStyle}>
                     <strong style={{ fontFamily: 'monospace', color: colors.ink, fontSize: 16 }}>{code.code}</strong>
-                    <Badge variant={variantForStatus(code.status as any)}>{formatStatus(code.status as any)}</Badge>
+                    <Badge variant={variantForStatus(code.status)}>{formatStatus(code.status)}</Badge>
                   </div>
                   {code.status === 'UNUSED' && (
                     <Button
@@ -334,9 +335,7 @@ export function OrderDetailPage() {
           <div style={qrModalContentStyle}>
             <QRCodeDisplay value={selectedQrCode.code} size={280} />
             <strong style={qrCodeTextStyle}>{selectedQrCode.code}</strong>
-            <Badge variant={variantForStatus(selectedQrCode.status as any)}>
-              {formatStatus(selectedQrCode.status as any)}
-            </Badge>
+            <Badge variant={variantForStatus(selectedQrCode.status)}>{formatStatus(selectedQrCode.status)}</Badge>
             <p style={qrHelpStyle}>Đưa mã QR này cho nhân viên đối tác để kiểm tra và xác nhận sử dụng.</p>
             <p style={qrExpiryStyle}>Hạn sử dụng: {formatDateTime(selectedQrCode.expiresAt)}</p>
           </div>

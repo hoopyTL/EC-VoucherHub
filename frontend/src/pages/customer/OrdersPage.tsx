@@ -24,13 +24,14 @@ import { CalendarDays, ChevronRight, PackageCheck, ReceiptText } from 'lucide-re
 
 /** Fetch the customer's orders (newest first per the backend ordering). */
 async function fetchOrders(view: string, cursor?: string): Promise<{ items: Order[]; nextCursor: string | null }> {
-  const params: Record<string, any> = { limit: 20 }
+  const params: Record<string, string | number> = { limit: 20 }
   if (cursor) params.cursor = cursor
   if (view === 'processing') params.status = 'PENDING_PAYMENT'
   else if (view === 'purchased') params.status = 'PAID'
   else if (view === 'history') params.status = 'CANCELLED,REFUNDED'
-  const { data } = await api.get<any>('/orders', { params })
-  const unwrapped = (data as any).data || data
+  type OrdersPayload = { items?: Order[]; nextCursor?: string | null }
+  const { data } = await api.get<{ data?: OrdersPayload } | OrdersPayload>('/orders', { params })
+  const unwrapped = 'data' in data && data.data ? data.data : (data as OrdersPayload)
   return { items: unwrapped.items || [], nextCursor: unwrapped.nextCursor ?? null }
 }
 

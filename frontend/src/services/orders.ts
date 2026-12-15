@@ -99,13 +99,45 @@ export interface PaymentTransactionResponse {
 // API calls
 // ---------------------------------------------------------------------------
 
-export function mapCartData(apiCart: any): CartResponse {
+export interface ApiEnvelope<T> {
+  success?: boolean
+  data?: T
+}
+
+export interface RawCartItemPayload {
+  id: string | number
+  voucherProductId?: string
+  voucherId?: string
+  voucherProductName?: string
+  title?: string
+  imageUrl?: string | null
+  voucherProduct?: { imageUrl?: string | null } | null
+  salePrice?: string | number
+  unitPrice?: string | number
+  quantity: string | number
+  itemTotal?: string | number
+  subtotal?: string | number
+}
+
+export interface RawCartPayload {
+  items?: RawCartItemPayload[]
+  subtotal?: string | number
+  total?: string | number
+}
+
+function unwrapData<T>(payload: ApiEnvelope<T> | T): T {
+  return typeof payload === 'object' && payload !== null && 'data' in payload && payload.data !== undefined
+    ? payload.data
+    : (payload as T)
+}
+
+export function mapCartData(apiCart: RawCartPayload | null | undefined): CartResponse {
   if (!apiCart) return { items: [], total: 0 }
   return {
-    items: (apiCart.items || []).map((item: any) => ({
+    items: (apiCart.items || []).map((item) => ({
       id: String(item.id),
-      voucherId: item.voucherProductId || item.voucherId,
-      title: item.voucherProductName || item.title,
+      voucherId: item.voucherProductId || item.voucherId || '',
+      title: item.voucherProductName || item.title || '',
       imageUrl: item.imageUrl ?? item.voucherProduct?.imageUrl ?? null,
       unitPrice: Number(item.salePrice ?? item.unitPrice),
       quantity: Number(item.quantity),
@@ -117,8 +149,8 @@ export function mapCartData(apiCart: any): CartResponse {
 
 /** Fetch the authenticated customer's cart (used to render the order summary). */
 export async function getCart(): Promise<CartResponse> {
-  const { data } = await api.get<{ data: any }>('/cart')
-  return mapCartData((data as any).data || data)
+  const { data } = await api.get<ApiEnvelope<RawCartPayload> | RawCartPayload>('/cart')
+  return mapCartData(unwrapData(data))
 }
 
 /**
@@ -129,8 +161,11 @@ export async function getCart(): Promise<CartResponse> {
  * returns the refreshed cart with recalculated subtotals/total.
  */
 export async function addToCart(voucherId: string, quantity: number): Promise<CartResponse> {
-  const { data } = await api.post<{ data: any }>('/cart/items', { voucherProductId: voucherId, quantity })
-  return mapCartData((data as any).data || data)
+  const { data } = await api.post<ApiEnvelope<RawCartPayload> | RawCartPayload>('/cart/items', {
+    voucherProductId: voucherId,
+    quantity
+  })
+  return mapCartData(unwrapData(data))
 }
 
 /**
@@ -151,8 +186,10 @@ export async function prepareBuyNow(
   } else if (existingItem.quantity === quantity) {
     cart = currentCart
   } else {
-    const { data } = await api.patch<{ data: any }>(`/cart/items/${existingItem.id}`, { quantity })
-    cart = mapCartData((data as any).data || data)
+    const { data } = await api.patch<ApiEnvelope<RawCartPayload> | RawCartPayload>(`/cart/items/${existingItem.id}`, {
+      quantity
+    })
+    cart = mapCartData(unwrapData(data))
   }
 
   const selectedItem = cart.items.find((item) => item.voucherId === voucherId)
@@ -163,26 +200,29 @@ export async function prepareBuyNow(
 
 /** Create an order from the customer's cart, with optional gift recipient. */
 export async function createOrder(body: CreateOrderRequest): Promise<OrderResponse> {
-  const { data } = await api.post<{ data: OrderResponse }>('/orders', body)
-  return (data as any).data || data
+  const { data } = await api.post<ApiEnvelope<OrderResponse> | OrderResponse>('/orders', body)
+  return unwrapData(data)
 }
 
 /** Fetch a single order owned by the customer. */
 export async function getOrder(orderId: string): Promise<OrderResponse> {
-  const { data } = await api.get<OrderResponse>(`/orders/${orderId}`)
-  return (data as any).data || data
+  const { data } = await api.get<ApiEnvelope<OrderResponse> | OrderResponse>(`/orders/${orderId}`)
+  return unwrapData(data)
 }
 
 /** Submit a simulated payment for an order (success/failure). */
 export async function payOrder(orderId: string, body: PaymentRequest): Promise<PaymentResultResponse> {
-  const { data } = await api.post<PaymentResultResponse>(`/orders/${orderId}/payment`, body)
-  return (data as any).data || data
+  const { data } = await api.post<ApiEnvelope<PaymentResultResponse> | PaymentResultResponse>(
+    `/orders/${orderId}/payment`,
+    body
+  )
+  return unwrapData(data)
 }
 
 /** Cancel a pending order before payment, restoring inventory (Req 15.4). */
 export async function cancelOrder(orderId: string): Promise<OrderResponse> {
-  const { data } = await api.post<{ data: any }>(`/orders/${orderId}/cancel`, {})
-  return (data as any).data || data
+  const { data } = await api.post<ApiEnvelope<OrderResponse> | OrderResponse>(`/orders/${orderId}/cancel`, {})
+  return unwrapData(data)
 }
 
 /** Get VNPay Payment URL for an order */
@@ -216,8 +256,10 @@ export async function capturePayPalPayment(orderId: string, paypalOrderId: strin
 
 /** Fetch the authenticated customer's payment attempts for one order. */
 export async function getOrderPayments(orderId: string): Promise<PaymentTransactionResponse[]> {
-  const { data } = await api.get<{ data: PaymentTransactionResponse[] }>(`/orders/${orderId}/payments`)
-  return (data as any).data || data
+  const { data } = await api.get<ApiEnvelope<PaymentTransactionResponse[]> | PaymentTransactionResponse[]>(
+    `/orders/${orderId}/payments`
+  )
+  return unwrapData(data)
 }
 
 // ---------------------------------------------------------------------------

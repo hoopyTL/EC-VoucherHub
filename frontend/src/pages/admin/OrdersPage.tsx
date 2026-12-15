@@ -16,7 +16,7 @@ interface AdminOrder {
   items: Array<{ voucherName: string; quantity: number }>
 }
 async function loadOrders(q: string, cursor?: string) {
-  const params: Record<string, any> = { limit: 20 }
+  const params: Record<string, string | number> = { limit: 20 }
   if (q) params.q = q
   if (cursor) params.cursor = cursor
   const response = await api.get('/admin/orders', { params })
@@ -29,6 +29,7 @@ function paymentMethodLabel(method: string): string {
     {
       PAYPAL: 'PayPal',
       VNPAY: 'VNPay',
+      ONEPAY: 'OnePay',
       STRIPE: 'Thẻ quốc tế · Stripe',
       SIMULATED: 'Mô phỏng'
     }[method.toUpperCase()] ?? method

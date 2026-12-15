@@ -61,7 +61,11 @@ export function Header() {
   const navigate = useNavigate()
   const location = useLocation()
   const { isAuthenticated, user, logout } = useAuth()
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const activeLang = i18n.language?.startsWith('en') ? 'en' : 'vi'
+  const toggleLanguage = () => {
+    void i18n.changeLanguage(activeLang === 'vi' ? 'en' : 'vi')
+  }
   const [logoutOpen, setLogoutOpen] = useState(false)
   const [keyword, setKeyword] = useState('')
   const filterOptions = useQuery({
@@ -91,7 +95,10 @@ export function Header() {
     navigate(query ? `/search?q=${encodeURIComponent(query)}` : '/search')
   }
 
-  const publicLinks: NavItem[] = [{ to: '/search', label: '☰  Danh mục' }]
+  const publicLinks: NavItem[] = [
+    { to: '/', label: t('nav.home') },
+    { to: '/search', label: t('nav.browse') }
+  ]
 
   const roleLinks: NavItem[] = []
   // Only surface role-specific destinations once the session is confirmed
@@ -224,6 +231,29 @@ export function Header() {
           className='customer-header__actions'
           style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8 }}
         >
+          <button
+            type='button'
+            onClick={toggleLanguage}
+            aria-label={t('common.language')}
+            title={activeLang === 'vi' ? 'Switch to English' : 'Chuyển sang Tiếng Việt'}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              height: 36,
+              padding: '0 10px',
+              borderRadius: radius.md,
+              border: `1px solid ${colors.hairline}`,
+              background: colors.surface,
+              color: colors.slate,
+              cursor: 'pointer',
+              fontFamily: fonts.mono,
+              fontSize: 12,
+              fontWeight: 700
+            }}
+          >
+            {activeLang.toUpperCase()}
+          </button>
           {isAuthenticated && user ? (
             <>
               {user.role === 'CUSTOMER' && (

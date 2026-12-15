@@ -66,21 +66,25 @@ interface ApiErrorBody {
 /* API helpers (built on the shared Axios client)                             */
 /* -------------------------------------------------------------------------- */
 
-import { mapCartData } from '../../services/orders'
+import { mapCartData, type ApiEnvelope, type RawCartPayload } from '../../services/orders'
+
+function unwrapCart(payload: ApiEnvelope<RawCartPayload> | RawCartPayload): RawCartPayload {
+  return 'data' in payload && payload.data ? payload.data : (payload as RawCartPayload)
+}
 
 async function fetchCart(): Promise<CartView> {
-  const { data } = await api.get<{ data: any }>('/cart')
-  return mapCartData((data as any).data || data) as unknown as CartView // CartResponse signature matches exactly CartView fields
+  const { data } = await api.get<ApiEnvelope<RawCartPayload> | RawCartPayload>('/cart')
+  return mapCartData(unwrapCart(data)) as unknown as CartView
 }
 
 async function putCartItemQuantity(id: string, quantity: number): Promise<CartView> {
-  const { data } = await api.patch<{ data: any }>(`/cart/items/${id}`, { quantity })
-  return mapCartData((data as any).data || data) as unknown as CartView
+  const { data } = await api.patch<ApiEnvelope<RawCartPayload> | RawCartPayload>(`/cart/items/${id}`, { quantity })
+  return mapCartData(unwrapCart(data)) as unknown as CartView
 }
 
 async function deleteCartItem(id: string): Promise<CartView> {
-  const { data } = await api.delete<{ data: any }>(`/cart/items/${id}`)
-  return mapCartData((data as any).data || data) as unknown as CartView
+  const { data } = await api.delete<ApiEnvelope<RawCartPayload> | RawCartPayload>(`/cart/items/${id}`)
+  return mapCartData(unwrapCart(data)) as unknown as CartView
 }
 
 /* -------------------------------------------------------------------------- */
