@@ -1,5 +1,5 @@
 import { Request, Router } from 'express'
-import { ApprovalStatus, OperatingStatus, UserStatus, VoucherStatus } from '@prisma/client'
+import { OperatingStatus, UserStatus } from '@prisma/client'
 import { asyncHandler } from '../middlewares/async-handler'
 import {
   cancelAdminOrder,
@@ -12,17 +12,11 @@ import {
   listAdminAuditLogs,
   listAdminContent,
   listAdminIssuedCodes,
-  listAdminPartners,
   listAdminOrders,
   listAdminUsageLogs,
-  listAdminUsers,
-  listAdminVouchers,
   refundAdminOrder,
-  setAdminPartnerApproval,
   setAdminPartnerOperatingStatus,
   setAdminUserStatus,
-  setAdminVoucherApproval,
-  setAdminVoucherStatus,
   updateAdminContent
 } from '../services/admin.service'
 import { badRequest } from '../errors/http-error'
@@ -34,9 +28,7 @@ function singleParam(value: string | string[] | undefined) {
 }
 
 function actorEmail(req: Request) {
-  const value = req.headers['x-admin-email']
-  const headerEmail = Array.isArray(value) ? value[0] : value
-  return headerEmail ?? (req as Request & { user?: { email?: string } }).user?.email
+  return req.user?.email
 }
 
 router.get(
@@ -76,18 +68,6 @@ router.get(
   })
 )
 
-router.get(
-  '/users',
-  asyncHandler(async (req, res) => {
-    const users = await listAdminUsers({
-      status: typeof req.query.status === 'string' ? req.query.status : undefined,
-      q: typeof req.query.q === 'string' ? req.query.q : undefined,
-      limit: typeof req.query.limit === 'string' ? req.query.limit : undefined
-    })
-    res.status(200).json({ success: true, data: users })
-  })
-)
-
 router.patch(
   '/users/:id/status',
   asyncHandler(async (req, res) => {
@@ -97,35 +77,6 @@ router.patch(
     }
     const user = await setAdminUserStatus(singleParam(req.params.id) ?? '', status as UserStatus, actorEmail(req))
     res.status(200).json({ success: true, data: user })
-  })
-)
-
-router.get(
-  '/partners',
-  asyncHandler(async (req, res) => {
-    const partners = await listAdminPartners({
-      status: typeof req.query.status === 'string' ? req.query.status : undefined,
-      q: typeof req.query.q === 'string' ? req.query.q : undefined,
-      limit: typeof req.query.limit === 'string' ? req.query.limit : undefined
-    })
-    res.status(200).json({ success: true, data: partners })
-  })
-)
-
-router.patch(
-  '/partners/:id/approval',
-  asyncHandler(async (req, res) => {
-    const status = String(req.body?.approvalStatus ?? '').toUpperCase()
-    if (!Object.values(ApprovalStatus).includes(status as ApprovalStatus)) {
-      throw badRequest('Trạng thái duyệt đối tác không hợp lệ')
-    }
-    const partner = await setAdminPartnerApproval(
-      singleParam(req.params.id) ?? '',
-      status as ApprovalStatus,
-      typeof req.body?.rejectReason === 'string' ? req.body.rejectReason : undefined,
-      actorEmail(req)
-    )
-    res.status(200).json({ success: true, data: partner })
   })
 )
 
@@ -142,57 +93,6 @@ router.patch(
       actorEmail(req)
     )
     res.status(200).json({ success: true, data: partner })
-  })
-)
-
-router.get(
-  '/vouchers',
-  asyncHandler(async (req, res) => {
-    const vouchers = await listAdminVouchers({
-      status: typeof req.query.status === 'string' ? req.query.status : undefined,
-      q: typeof req.query.q === 'string' ? req.query.q : undefined,
-      limit: typeof req.query.limit === 'string' ? req.query.limit : undefined
-    })
-    res.status(200).json({ success: true, data: vouchers })
-  })
-)
-
-router.patch(
-  '/vouchers/:id/approval',
-  asyncHandler(async (req, res) => {
-    const status = String(req.body?.status ?? '').toUpperCase()
-    const allowedStatuses: readonly VoucherStatus[] = [VoucherStatus.APPROVED, VoucherStatus.REJECTED]
-    if (!allowedStatuses.includes(status as VoucherStatus)) {
-      throw badRequest('Trạng thái duyệt voucher không hợp lệ')
-    }
-    const voucher = await setAdminVoucherApproval(
-      singleParam(req.params.id) ?? '',
-      status as VoucherStatus,
-      typeof req.body?.rejectReason === 'string' ? req.body.rejectReason : undefined,
-      actorEmail(req)
-    )
-    res.status(200).json({ success: true, data: voucher })
-  })
-)
-
-router.patch(
-  '/vouchers/:id/status',
-  asyncHandler(async (req, res) => {
-    const status = String(req.body?.status ?? '').toUpperCase()
-    const allowedStatuses: readonly VoucherStatus[] = [
-      VoucherStatus.ON_SALE,
-      VoucherStatus.PAUSED,
-      VoucherStatus.DISCONTINUED
-    ]
-    if (!allowedStatuses.includes(status as VoucherStatus)) {
-      throw badRequest('Trạng thái voucher không hợp lệ')
-    }
-    const voucher = await setAdminVoucherStatus(
-      singleParam(req.params.id) ?? '',
-      status as VoucherStatus,
-      actorEmail(req)
-    )
-    res.status(200).json({ success: true, data: voucher })
   })
 )
 

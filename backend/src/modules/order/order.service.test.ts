@@ -6,10 +6,10 @@ import { createOrder, getOrderDetail, processPayment } from './order.service'
 
 vi.mock('../../configs/prisma', () => ({
   default: {
-    order: { findUnique: vi.fn(), update: vi.fn(), findMany: vi.fn(), create: vi.fn() },
+    order: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn(), findMany: vi.fn(), create: vi.fn() },
     voucherProduct: { findUnique: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     issuedVoucherCode: { findUnique: vi.fn(), createManyAndReturn: vi.fn() },
-    paymentTransaction: { create: vi.fn(), update: vi.fn() },
+    paymentTransaction: { create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     cart: { findUnique: vi.fn() },
     cartItem: { deleteMany: vi.fn() },
     $disconnect: vi.fn(),
@@ -25,6 +25,7 @@ describe('Order Service - Payment', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     prismaMock.$transaction.mockImplementation((callback: any) => callback(prismaMock))
+    prismaMock.order.updateMany.mockResolvedValue({ count: 1 })
     prismaMock.paymentTransaction.create.mockResolvedValue({ id: 'payment-1' })
     prismaMock.paymentTransaction.update.mockResolvedValue({ id: 'payment-1' })
     prismaMock.order.findUnique.mockResolvedValue({
@@ -87,13 +88,18 @@ describe('Order Service - Payment', () => {
     )
     const result = await processPayment(customerId, orderId, { outcome: 'SUCCESS' })
     expect(prismaMock.issuedVoucherCode.createManyAndReturn.mock.calls[0][0].data).toHaveLength(2)
-    expect(prismaMock.order.update).toHaveBeenCalledWith({
-      where: { id: orderId },
-      data: { status: 'PAID', paidAt: expect.any(Date) }
+    expect(prismaMock.order.updateMany).toHaveBeenCalledWith({
+      where: { id: orderId, status: 'PENDING_PAYMENT' },
+      data: { status: 'PAID', paidAt: expect.any(Date), paymentMethod: undefined }
     })
     expect(prismaMock.voucherProduct.update).not.toHaveBeenCalled()
     expect(result.codes).toHaveLength(2)
     expect(result.codes[0].expiresAt).toBe(usageEnd.toISOString())
+  })
+  it('blocks duplicate code issuance when a concurrent callback already settled the order', async () => {
+    prismaMock.order.updateMany.mockResolvedValue({ count: 0 })
+    await expect(processPayment(customerId, orderId, { outcome: 'SUCCESS' })).rejects.toThrow(ConflictError)
+    expect(prismaMock.issuedVoucherCode.createManyAndReturn).not.toHaveBeenCalled()
   })
 })
 
@@ -121,15 +127,24 @@ describe('Order Service - createOrder', () => {
   it('reserves stock, creates an order and clears purchased cart items', async () => {
     prismaMock.order.findMany.mockResolvedValue([])
     prismaMock.cart.findUnique.mockResolvedValue(cartRecord(5))
+    prismaMock.cartItem.deleteMany.mockResolvedValue({ count: 1 })
     prismaMock.voucherProduct.updateMany.mockResolvedValue({ count: 1 })
     prismaMock.order.create.mockResolvedValue(orderRecord('PENDING_PAYMENT', false))
     const result = await createOrder('cust-1', {})
     expect(prismaMock.voucherProduct.updateMany).toHaveBeenCalledWith({
-      where: { id: 'vp-1', remainingQuantity: { gte: 5 } },
+      where: { id: 'vp-1', status: 'ON_SALE', remainingQuantity: { gte: 5 } },
       data: { remainingQuantity: { decrement: 5 } }
     })
     expect(prismaMock.cartItem.deleteMany).toHaveBeenCalledWith({ where: { id: { in: [1] } } })
     expect(result.status).toBe('PENDING_PAYMENT')
+  })
+  it('aborts with ConflictError when a concurrent checkout already consumed cart items', async () => {
+    prismaMock.order.findMany.mockResolvedValue([])
+    prismaMock.cart.findUnique.mockResolvedValue(cartRecord(2))
+    prismaMock.cartItem.deleteMany.mockResolvedValue({ count: 0 })
+    await expect(createOrder('cust-1', {})).rejects.toThrow(ConflictError)
+    expect(prismaMock.voucherProduct.updateMany).not.toHaveBeenCalled()
+    expect(prismaMock.order.create).not.toHaveBeenCalled()
   })
   it('creates an order from selected cart items and keeps unselected items in the cart', async () => {
     prismaMock.order.findMany.mockResolvedValue([])
@@ -147,6 +162,7 @@ describe('Order Service - createOrder', () => {
       }
     })
     prismaMock.cart.findUnique.mockResolvedValue(cart)
+    prismaMock.cartItem.deleteMany.mockResolvedValue({ count: 1 })
     prismaMock.voucherProduct.updateMany.mockResolvedValue({ count: 1 })
     prismaMock.order.create.mockResolvedValue(orderRecord('PENDING_PAYMENT', false))
 

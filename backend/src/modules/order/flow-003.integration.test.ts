@@ -16,7 +16,7 @@ vi.mock('../../configs/prisma', () => ({
   default: {
     cart: { findUnique: vi.fn() },
     cartItem: { deleteMany: vi.fn() },
-    order: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn() },
+    order: { findMany: vi.fn(), findUnique: vi.fn(), create: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     voucherProduct: { updateMany: vi.fn(), update: vi.fn() },
     issuedVoucherCode: { findUnique: vi.fn(), createManyAndReturn: vi.fn() },
     paymentTransaction: { create: vi.fn(), update: vi.fn() },
@@ -36,6 +36,8 @@ describe('FLOW-003: Cart -> Order -> Payment', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     prismaMock.$transaction.mockImplementation((callback: any) => callback(prismaMock))
+    prismaMock.order.updateMany.mockResolvedValue({ count: 1 })
+    prismaMock.cartItem.deleteMany.mockResolvedValue({ count: 1 })
     prismaMock.paymentTransaction.create.mockResolvedValue({ id: 'payment-1' })
     prismaMock.paymentTransaction.update.mockResolvedValue({ id: 'payment-1' })
   })

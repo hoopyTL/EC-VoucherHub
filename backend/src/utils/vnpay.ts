@@ -57,7 +57,9 @@ export function verifyVNPayReturn(vnp_Params: Record<string, unknown>): boolean 
   const hmac = crypto.createHmac('sha512', VNP_HASHSECRET)
   const signed = hmac.update(Buffer.from(signData, 'utf-8')).digest('hex')
 
-  return secureHash === signed
+  const expectedBuf = Buffer.from(signed.toLowerCase(), 'utf-8')
+  const receivedBuf = Buffer.from(secureHash.toLowerCase(), 'utf-8')
+  return expectedBuf.length === receivedBuf.length && crypto.timingSafeEqual(expectedBuf, receivedBuf)
 }
 
 function sortObject(obj: Record<string, string | number>): Record<string, string> {

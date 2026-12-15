@@ -23,8 +23,6 @@ const assertPartnerCanAccess = (
 }
 
 export async function authenticate(req: Request, _res: Response, next: NextFunction) {
-  // Short-circuit when a previous middleware (e.g. devAuth) already set req.user
-  if ((req as any).user) return next()
   const authHeader = req.headers.authorization
 
   if (!authHeader?.startsWith('Bearer ')) {
@@ -78,6 +76,7 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
     sub: user.id,
     role,
     ver: user.tokenVersion,
+    ...(user.email && { email: user.email }),
     ...(user.partner && { partnerId: user.partner.id }),
     ...(user.staffProfile && { partnerId: user.staffProfile.partner.id })
   }

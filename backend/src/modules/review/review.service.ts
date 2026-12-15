@@ -33,7 +33,7 @@ export const reviewService = {
 
     if (!order) {
       throw AppError.forbidden(
-        'Bạn chỉ có thể đánh giá voucher sau khi đã mua và thanh toán thành công đơn hàng chứa voucher này (FR-10).'
+        'Bạn chỉ có thể đánh giá voucher sau khi đã mua và thanh toán thành công đơn hàng chứa voucher này.'
       )
     }
 

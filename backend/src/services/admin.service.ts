@@ -38,7 +38,13 @@ const orderInclude = {
       code: true,
       status: true,
       remainingUses: true,
-      expiresAt: true
+      expiresAt: true,
+      voucherProduct: {
+        select: {
+          isMultiUse: true,
+          usesPerCode: true
+        }
+      }
     }
   },
   paymentTransactions: {
@@ -216,7 +222,7 @@ export async function listAdminOrders(query: ListOrdersQuery & { cursor?: string
     : undefined
 
   const where: Prisma.OrderWhereInput = {
-    ...(statuses && statuses.length ? { status: { in: statuses as any } } : {}),
+    ...(statuses && statuses.length ? { status: { in: statuses as OrderStatus[] } } : {}),
     ...(query.from || query.to
       ? {
           createdAt: {
@@ -286,9 +292,29 @@ export async function cancelAdminOrder(orderId: string, actorEmail?: string) {
       throw conflict('Chỉ có thể hủy đơn hàng đang chờ thanh toán')
     }
 
-    const updated = await tx.order.update({
+    const claimed = await tx.order.updateMany({
+      where: { id: orderId, status: OrderStatus.PENDING_PAYMENT },
+      data: { status: OrderStatus.CANCELLED }
+    })
+    if (claimed.count === 0) {
+      throw conflict('Chỉ có thể hủy đơn hàng đang chờ thanh toán')
+    }
+
+    const sortedItems = [...order.orderItems].sort((a, b) => a.voucherProductId.localeCompare(b.voucherProductId))
+    for (const item of sortedItems) {
+      await tx.voucherProduct.update({
+        where: { id: item.voucherProductId },
+        data: { remainingQuantity: { increment: item.quantity } }
+      })
+    }
+
+    await tx.paymentTransaction.updateMany({
+      where: { orderId, status: 'PENDING' },
+      data: { status: 'FAILED', failureReason: 'ADMIN_CANCELLED' }
+    })
+
+    const updated = await tx.order.findUniqueOrThrow({
       where: { id: orderId },
-      data: { status: OrderStatus.CANCELLED },
       include: orderInclude
     })
 
@@ -297,7 +323,14 @@ export async function cancelAdminOrder(orderId: string, actorEmail?: string) {
       'order.cancel',
       'order',
       orderId,
-      { previousStatus: order.status, nextStatus: updated.status },
+      {
+        previousStatus: order.status,
+        nextStatus: updated.status,
+        restoredItems: sortedItems.map((item) => ({
+          voucherProductId: item.voucherProductId,
+          quantity: item.quantity
+        }))
+      },
       actorEmail
     )
 
@@ -317,34 +350,49 @@ export async function refundAdminOrder(orderId: string, actorEmail?: string) {
       throw conflict('Chỉ có thể hoàn tiền cho đơn hàng đã thanh toán')
     }
 
-    const usedCodes = order.issuedVoucherCodes.filter((code) => code.status === VoucherCodeStatus.USED)
+    const usedCodes = order.issuedVoucherCodes.filter((code) => {
+      if (code.status === VoucherCodeStatus.USED) return true
+      const initialUses = code.voucherProduct.isMultiUse ? (code.voucherProduct.usesPerCode ?? 1) : 1
+      return code.remainingUses < initialUses
+    })
     if (usedCodes.length > 0) {
       throw conflict('Không thể hoàn tiền đơn hàng có mã voucher đã sử dụng', {
         usedCodes: usedCodes.map((code) => code.code)
       })
     }
 
-    await Promise.all(
-      order.orderItems.map((item) =>
-        tx.voucherProduct.update({
-          where: { id: item.voucherProductId },
-          data: {
-            remainingQuantity: {
-              increment: item.quantity
-            }
+    const claimed = await tx.order.updateMany({
+      where: { id: orderId, status: OrderStatus.PAID },
+      data: { status: OrderStatus.REFUNDED }
+    })
+    if (claimed.count === 0) {
+      throw conflict('Chỉ có thể hoàn tiền cho đơn hàng đã thanh toán')
+    }
+
+    const sortedItems = [...order.orderItems].sort((a, b) => a.voucherProductId.localeCompare(b.voucherProductId))
+    for (const item of sortedItems) {
+      await tx.voucherProduct.update({
+        where: { id: item.voucherProductId },
+        data: {
+          remainingQuantity: {
+            increment: item.quantity
           }
-        })
-      )
-    )
+        }
+      })
+    }
 
     await tx.issuedVoucherCode.updateMany({
       where: { orderId },
       data: { status: VoucherCodeStatus.CANCELLED }
     })
 
-    const refunded = await tx.order.update({
+    await tx.paymentTransaction.updateMany({
+      where: { orderId, status: 'SUCCESS' },
+      data: { status: 'REFUNDED' }
+    })
+
+    const refunded = await tx.order.findUniqueOrThrow({
       where: { id: orderId },
-      data: { status: OrderStatus.REFUNDED },
       include: orderInclude
     })
 
@@ -356,7 +404,7 @@ export async function refundAdminOrder(orderId: string, actorEmail?: string) {
       {
         previousStatus: order.status,
         nextStatus: refunded.status,
-        restoredItems: order.orderItems.map((item) => ({
+        restoredItems: sortedItems.map((item) => ({
           voucherProductId: item.voucherProductId,
           quantity: item.quantity
         }))

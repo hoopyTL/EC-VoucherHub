@@ -19,6 +19,7 @@ export async function resetUsers(): Promise<void> {
   await prisma.partnerStaffBranch.deleteMany()
   await prisma.partnerStaff.deleteMany()
   await prisma.issuedVoucherCode.deleteMany()
+  await prisma.paymentTransaction.deleteMany()
   await prisma.orderItem.deleteMany()
   await prisma.order.deleteMany()
   await prisma.cartItem.deleteMany()

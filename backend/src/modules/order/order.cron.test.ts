@@ -4,7 +4,7 @@ import { startOrderCleanupCron } from './order.cron'
 
 vi.mock('../../configs/prisma', () => ({
   default: {
-    order: { findMany: vi.fn(), update: vi.fn() },
+    order: { findMany: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
     voucherProduct: { update: vi.fn() },
     cart: { findUnique: vi.fn(), create: vi.fn() },
     cartItem: { findUnique: vi.fn(), update: vi.fn(), create: vi.fn() },
@@ -26,6 +26,7 @@ describe('order cleanup cron', () => {
     vi.useFakeTimers()
     vi.clearAllMocks()
     prismaMock.$transaction.mockImplementation((callback: any) => callback(prismaMock))
+    prismaMock.order.updateMany.mockResolvedValue({ count: 1 })
     vi.spyOn(console, 'log').mockImplementation(() => undefined)
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
   })
@@ -65,10 +66,27 @@ describe('order cleanup cron', () => {
       where: { orderId: 'order-1', status: 'PENDING' },
       data: { status: 'FAILED', failureReason: 'PAYMENT_TIMEOUT' }
     })
-    expect(prismaMock.order.update).toHaveBeenCalledWith({
-      where: { id: 'order-1' },
+    expect(prismaMock.order.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'order-1',
+        status: 'PENDING_PAYMENT',
+        expiresAt: { lt: expect.any(Date) }
+      },
       data: { status: 'CANCELLED' }
     })
+  })
+
+  it('skips restocking if the order was concurrently paid or cancelled before claim', async () => {
+    prismaMock.order.findMany.mockResolvedValue([expiredOrder])
+    prismaMock.order.updateMany.mockResolvedValue({ count: 0 })
+    const handle = startOrderCleanupCron()
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    handle.stop()
+
+    expect(prismaMock.voucherProduct.update).not.toHaveBeenCalled()
+    expect(prismaMock.cartItem.update).not.toHaveBeenCalled()
+    expect(prismaMock.cartItem.create).not.toHaveBeenCalled()
   })
 
   it('creates a cart and cart item when neither exists', async () => {

@@ -1,4 +1,4 @@
-import { UserStatus, type Prisma } from '@prisma/client'
+import { Prisma, UserStatus } from '@prisma/client'
 import prisma from '~/configs/prisma'
 import { AppError } from '~/utils/app-error'
 import { getCompatibleRoleNames, normalizeRoleName } from '~/utils/role'
@@ -38,42 +38,37 @@ export const userService = {
     if (q) {
       const like = `%${q}%`
       try {
-        // role/status/cursor clauses use controlled enum values -> safe to
-        // interpolate as literals. The search terms are parameterized.
-        const roleClause = dto.role
-          ? `AND r.name IN (${getCompatibleRoleNames(dto.role)
-              .map((r) => `'${r}'`)
-              .join(',')})`
-          : ''
-        const statusClause = dto.status ? `AND u.status = '${dto.status}'` : ''
-        const cursorClause = dto.cursor ? `AND u.id > '${dto.cursor}'` : ''
+        const compatibleRoles = dto.role ? getCompatibleRoleNames(dto.role) : null
+        const roleClause = compatibleRoles?.length
+          ? Prisma.sql`AND r.name IN (${Prisma.join(compatibleRoles)})`
+          : Prisma.empty
+        const statusClause = dto.status ? Prisma.sql`AND u.status = ${dto.status}::"UserStatus"` : Prisma.empty
+        const cursorClause = dto.cursor ? Prisma.sql`AND u.id > ${dto.cursor}` : Prisma.empty
 
-        const rows: Array<{
-          id: string
-          email: string | null
-          phone: string | null
-          full_name: string
-          status: string
-          role_name: string
-        }> = await prisma.$queryRawUnsafe(
-          `
+        const rows = await prisma.$queryRaw<
+          Array<{
+            id: string
+            email: string | null
+            phone: string | null
+            full_name: string
+            status: string
+            role_name: string
+          }>
+        >(Prisma.sql`
           SELECT u.id, u.email, u.phone, u.full_name, u.status, r.name AS role_name
           FROM users u
           JOIN roles r ON r.id = u.role_id
           WHERE (
-            unaccent(lower(u.full_name)) LIKE unaccent(lower($1)) OR
-            unaccent(lower(u.email)) LIKE unaccent(lower($1)) OR
-            u.phone LIKE $2
+            unaccent(lower(u.full_name)) LIKE unaccent(lower(${like})) OR
+            unaccent(lower(u.email)) LIKE unaccent(lower(${like})) OR
+            u.phone LIKE ${like}
           )
           ${roleClause}
           ${statusClause}
           ${cursorClause}
           ORDER BY u.id ASC
           LIMIT ${limit + 1}
-        `,
-          like,
-          like
-        )
+        `)
 
         const hasNextPage = rows.length > limit
         const items = (hasNextPage ? rows.slice(0, limit) : rows).map((r) =>
@@ -91,7 +86,7 @@ export const userService = {
           items,
           nextCursor: hasNextPage ? (items.at(-1)?.id ?? null) : null
         }
-      } catch (err) {
+      } catch {
         // If unaccent or raw query is not available, silently fall back to
         // Prisma's findMany with case-insensitive contains. This restores
         // functionality in environments without the extension.
