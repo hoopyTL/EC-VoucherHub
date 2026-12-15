@@ -22,8 +22,9 @@ const envSchema = z
     JWT_REFRESH_SECRET: z.string().min(1, 'JWT_REFRESH_SECRET is required'),
     JWT_REFRESH_EXPIRES_IN: z.string().default('30d'),
 
-    // CORS
-    CORS_ORIGIN: z.string().default('http://localhost:5173')
+    // CORS & Proxy
+    CORS_ORIGIN: z.string().default('http://localhost:5173'),
+    TRUST_PROXY: z.coerce.number().int().min(0).default(1)
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV !== 'production') return
@@ -47,6 +48,19 @@ if (!parsed.success) {
     console.error(`  ${issue.path.join('.')}: ${issue.message}`)
   }
   process.exit(1)
+}
+
+export function parseCorsOrigins(raw: string): string[] | true {
+  const origins = raw
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+
+  if (origins.length === 0 || origins.includes('*')) {
+    return true
+  }
+
+  return origins
 }
 
 export const env = Object.freeze(parsed.data)

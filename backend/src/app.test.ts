@@ -1,6 +1,10 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi, afterEach } from 'vitest'
 import request from 'supertest'
 import app from '~/app'
+import prisma from '~/configs/prisma'
+import { badRequest, conflict, notFound } from '~/errors/http-error'
+import { errorHandler } from '~/middlewares/error-handler'
+import express from 'express'
 
 describe('GET /health', () => {
   it('returns 200 with success shape', async () => {
@@ -10,6 +14,79 @@ describe('GET /health', () => {
     expect(res.body).toEqual({
       success: true,
       data: { status: 'ok' }
+    })
+  })
+})
+
+describe('GET /health/ready', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('returns 200 with postgres up check when database responds', async () => {
+    vi.spyOn(prisma, '$queryRaw').mockResolvedValueOnce([{ '?column?': 1 }] as never)
+
+    const res = await request(app).get('/health/ready')
+
+    expect(res.status).toBe(200)
+    expect(res.body).toMatchObject({
+      success: true,
+      data: {
+        status: 'ok',
+        checks: {
+          postgres: {
+            status: 'up',
+            latencyMs: expect.any(Number)
+          }
+        }
+      }
+    })
+  })
+
+  it('returns 503 SERVICE_UNAVAILABLE when database query fails', async () => {
+    vi.spyOn(prisma, '$queryRaw').mockRejectedValueOnce(new Error('connection refused'))
+
+    const res = await request(app).get('/health/ready')
+
+    expect(res.status).toBe(503)
+    expect(res.body).toEqual({
+      success: false,
+      error: {
+        code: 'SERVICE_UNAVAILABLE',
+        message: 'Service not ready: PostgreSQL unavailable'
+      }
+    })
+  })
+})
+
+describe('HttpError integration with errorHandler', () => {
+  it('maps badRequest/notFound/conflict to 400/404/409 instead of 500', async () => {
+    const testApp = express()
+    testApp.get('/400', () => {
+      throw badRequest('Invalid input')
+    })
+    testApp.get('/404', () => {
+      throw notFound('Order not found')
+    })
+    testApp.get('/409', () => {
+      throw conflict('Order conflict', { orderId: 'o1' })
+    })
+    testApp.use(errorHandler)
+
+    const r400 = await request(testApp).get('/400')
+    expect(r400.status).toBe(400)
+    expect(r400.body.error.code).toBe('BAD_REQUEST')
+
+    const r404 = await request(testApp).get('/404')
+    expect(r404.status).toBe(404)
+    expect(r404.body.error.code).toBe('RESOURCE_NOT_FOUND')
+
+    const r409 = await request(testApp).get('/409')
+    expect(r409.status).toBe(409)
+    expect(r409.body.error).toEqual({
+      code: 'CONFLICT',
+      message: 'Order conflict',
+      details: { orderId: 'o1' }
     })
   })
 })

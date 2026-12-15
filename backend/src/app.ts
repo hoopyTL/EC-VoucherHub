@@ -5,10 +5,12 @@ import helmet from 'helmet'
 import morgan from 'morgan'
 import cors from 'cors'
 
-import { env } from '~/configs/env'
+import { env, parseCorsOrigins } from '~/configs/env'
+import prisma from '~/configs/prisma'
 import { notFoundHandler } from '~/middlewares/not-found'
 import { errorHandler } from '~/middlewares/error-handler'
 import { ApiResponse } from '~/utils/api-response'
+import { ErrorCode } from '~/utils/error-codes'
 import apiRouter from '~/modules'
 import cartRoutes from '~/modules/cart/cart.routes'
 import orderRoutes from '~/modules/order/order.routes'
@@ -18,13 +20,24 @@ import { authenticate } from '~/middlewares/authenticate'
 import { authorize } from '~/middlewares/authorize'
 import { RoleName } from '@voucher/shared'
 
+const READINESS_TIMEOUT_MS = 2_500
+
 const app = express()
+
+// Reverse-proxy hop count for accurate req.ip rate limiting
+app.set('trust proxy', env.TRUST_PROXY)
 
 // Security
 app.use(helmet())
 
-// Cors
-app.use(cors({ origin: env.CORS_ORIGIN, credentials: true }))
+// CORS (supports comma-separated origin list in CORS_ORIGIN)
+const allowedOrigins = parseCorsOrigins(env.CORS_ORIGIN)
+app.use(
+  cors({
+    origin: allowedOrigins,
+    credentials: true
+  })
+)
 
 // Body parsing
 app.use('/api/orders/webhook/stripe', express.raw({ type: 'application/json' }))
@@ -37,9 +50,48 @@ if (env.NODE_ENV !== 'test') {
   app.use(morgan(env.NODE_ENV === 'production' ? 'combined' : 'dev'))
 }
 
-// Routes
+// Health & Readiness probes
 app.get('/health', (_req, res) => {
   ApiResponse.success(res, { status: 'ok' })
+})
+
+app.get('/health/ready', async (_req, res) => {
+  const startedAt = Date.now()
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+
+  try {
+    const queryPromise = prisma.$queryRaw`SELECT 1`
+    queryPromise.catch(() => undefined)
+
+    const timeoutPromise = new Promise<never>((_, reject) => {
+      timeoutId = setTimeout(() => reject(new Error('PostgreSQL readiness check timed out')), READINESS_TIMEOUT_MS)
+    })
+
+    await Promise.race([queryPromise, timeoutPromise])
+
+    ApiResponse.success(res, {
+      status: 'ok',
+      checks: {
+        postgres: {
+          status: 'up',
+          latencyMs: Date.now() - startedAt
+        }
+      }
+    })
+  } catch (error) {
+    const timedOut = error instanceof Error && error.message.includes('timed out')
+    res.status(503).json({
+      success: false,
+      error: {
+        code: ErrorCode.SERVICE_UNAVAILABLE,
+        message: timedOut
+          ? 'Service not ready: PostgreSQL check timed out'
+          : 'Service not ready: PostgreSQL unavailable'
+      }
+    })
+  } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId)
+  }
 })
 
 app.get('/', (_req, res) => {

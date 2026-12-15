@@ -4,13 +4,22 @@
 .codex-kit
 .agents
 local-notes
+memory
 
 node_modules
 **/node_modules
 **/dist
+**/build
 **/coverage
 playwright-report
 test-results
+review-screenshots
+
+crawl
+docs
+e2e
+scripts
+*.md
 
 **/.env
 **/.env.*
@@ -19,3 +28,6 @@ test-results
 
 *.log
 .DS_Store
+.vscode
+.idea
+docker-compose.yml
